@@ -1,0 +1,83 @@
+name: Windows-Litemanager
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: 🖥️ Setup LiteManager
+    runs-on: windows-latest
+
+    steps:
+      - name: 🚀 Initialize System
+        run: |
+          Write-Host "Initializing system at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+          [Environment]::SetEnvironmentVariable("INSTANCE_NAME", "LM-NODE", "Machine")
+          [Environment]::SetEnvironmentVariable("START_TIME", "$(Get-Date)", "Machine")
+
+      - name: 📥 Downloading & Installing essentials
+        run: |
+          try {
+            Write-Host "Downloading required components..."
+            Invoke-WebRequest -Uri "https://gitlab.com/chamod12/lm_win-10_github_rdp/-/raw/main/Downloads.bat" -OutFile "Downloads.bat" -ErrorAction Stop
+            if (!(Test-Path "Downloads.bat")) { throw "Download failed" }
+            
+            Write-Host "Running Downloads.bat..."
+            cmd /c Downloads.bat
+            if ($LASTEXITCODE -ne 0) { throw "Downloads.bat execution failed" }
+          } catch {
+            Write-Error "Failed to download or install components: $_"
+            exit 1
+          }
+
+      - name: ⚡ System Optimization
+        run: |
+          Write-Host "Applying system optimizations..."
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" -Name "SmartScreenEnabled" -Value 0
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "AutoRestartShell" -Value 1
+
+      - name: 🔌 Connect to LiteManager
+        run: |
+          try {
+            Write-Host "Initializing LiteManager connection..."
+            cmd /c show.bat
+            if ($LASTEXITCODE -ne 0) { throw "Connection failed" }
+          } catch {
+            Write-Error "Failed to establish connection: $_"
+            exit 1
+          }
+
+      - name: 📊 Monitor Resources
+        run: |
+          Write-Host "Starting resource monitoring..."
+          while($true) {
+            $cpu = (Get-Counter '\Processor(_Total)\% Processor Time').CounterSamples.CookedValue
+            $memory = (Get-Counter '\Memory\Available MBytes').CounterSamples.CookedValue
+            Write-Host "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') - CPU: $([math]::Round($cpu,2))%, Available Memory: $([math]::Round($memory,2)) MB"
+            
+            # Create diagnostics directory and save current metrics
+            $DiagDir = "Instance_Diagnostics"
+            if(!(Test-Path $DiagDir)) {
+              New-Item -ItemType Directory -Path $DiagDir -Force
+            }
+            Get-Process | Export-Csv "$DiagDir\Processes_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+            
+            Start-Sleep -Seconds 300
+          }
+
+      - name: 📦 Collect Diagnostics
+        if: always()
+        run: |
+          $DiagDir = "Instance_Diagnostics"
+          Write-Host "Collecting diagnostics..."
+          Get-EventLog -LogName System -Newest 100 | Export-Csv "$DiagDir\SystemLog.csv"
+          Get-Service | Export-Csv "$DiagDir\Services.csv"
+          Compress-Archive -Path $DiagDir -DestinationPath "Instance_Diagnostics.zip"
+
+      - name: 📤 Upload Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instance-logs
+          path: Instance_Diagnostics.zip
+          retention-days: 5
